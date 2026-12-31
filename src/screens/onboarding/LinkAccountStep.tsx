@@ -176,8 +176,12 @@ export function LinkAccountStep({
                       <Text numberOfLines={1} style={[dotText(15, true), { color: d.ink }]}>
                         {session.user?.displayName || 'Spotify'}
                       </Text>
-                      <Text numberOfLines={1} style={[dotText(12.5), { color: d.t2 }]}>
-                        {session.user?.product === 'premium' ? t('spotify.tierPremium') : t('spotify.tierFree')}
+                      <Text numberOfLines={2} style={[dotText(12.5), { color: session.apiError ? d.red : d.t2 }]}>
+                        {session.apiError
+                          ? `HTTP ${session.apiError.status}: ${session.apiError.message}`
+                          : session.user?.product === 'premium'
+                          ? t('spotify.tierPremium')
+                          : t('spotify.tierFree')}
                       </Text>
                     </View>
                     <Pressable

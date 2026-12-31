@@ -82,7 +82,8 @@ async function spFetch<T>(pathOrUrl: string, init: RequestInit = {}): Promise<T>
       parsed = text ? (JSON.parse(text) as SpotifyErrorEnvelope) : null;
     } catch {}
     if (!res.ok) {
-      const msg = parsed?.error?.message || text.trim().slice(0, 160) || `Spotify API HTTP ${res.status}`;
+      const rawText = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      const msg = parsed?.error?.message || rawText.slice(0, 220) || `Spotify API HTTP ${res.status}`;
       const reason = parsed?.error?.reason;
       log('error', `spotify api ${res.status} (${url.replace('https://api.spotify.com/v1', '')}): ${msg}`);
       throw new SpotifyApiError(msg, res.status, reason);
@@ -257,8 +258,15 @@ export async function searchSpotifyCatalog(
   try {
     data = await spFetch<SearchPayload>(`/search?q=${q}&type=track,album,playlist&limit=${safeLimit}`);
   } catch (e) {
-    if (e instanceof SpotifyApiError && e.status === 400) {
-      data = await spFetch<SearchPayload>(`/search?q=${q}&type=track&limit=${Math.min(5, safeLimit)}`);
+    if (e instanceof SpotifyApiError && (e.status === 400 || e.status === 403)) {
+      try {
+        data = await spFetch<SearchPayload>(`/search?q=${q}&type=track&limit=${Math.min(5, safeLimit)}`);
+      } catch (inner) {
+        if (inner instanceof SpotifyApiError && inner.status === 403 && !e.message.startsWith('Spotify API HTTP') && inner.message.startsWith('Spotify API HTTP')) {
+          throw e;
+        }
+        throw inner;
+      }
     } else {
       throw e;
     }

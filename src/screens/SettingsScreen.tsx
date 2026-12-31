@@ -19,6 +19,7 @@ import {
   setSpotifyRedirectUri,
   signInWithSpotify,
   signOutSpotify,
+  testSpotifyApiConnection,
   useSpotifyClientId,
   useSpotifyFallbackToYt,
   useSpotifyInAppAuth,
@@ -277,6 +278,14 @@ export function SettingsScreen({ asPage = false }: { asPage?: boolean }) {
         },
         [
           {
+            label: t('spotify.testApi'),
+            icon: 'pulse-outline',
+            run: () =>
+              void testSpotifyApiConnection().then((r) =>
+                sheet.toast(r.ok ? `Spotify OK: ${r.message}` : `Spotify (${r.status}): ${r.message}`)
+              ),
+          },
+          {
             label: t('spotify.linkBtn'),
             icon: 'refresh-outline',
             run: () => void signInWithSpotify().then((r) => !r.ok && r.error !== 'cancelled' && sheet.toast(t('spotify.failed'))),
@@ -309,14 +318,16 @@ export function SettingsScreen({ asPage = false }: { asPage?: boolean }) {
         title={t('settings.spotifyAccount')}
         hint={
           spSession
-            ? t('settings.spotifyLinkedHint', {
-                name: spSession.user?.displayName || 'Spotify',
-                tier: spSession.user?.product === 'premium' ? 'Premium' : 'Free',
-              })
+            ? spSession.apiError
+              ? `Spotify (${spSession.apiError.status}): ${spSession.apiError.message}`
+              : t('settings.spotifyLinkedHint', {
+                  name: spSession.user?.displayName || 'Spotify',
+                  tier: spSession.user?.product === 'premium' ? 'Premium' : 'Free',
+                })
             : t('settings.spotifyUnlinkedHint')
         }
         onPress={handleSpotifyAccount}
-        right={<Chevron value={spSession ? (spSession.user?.product === 'premium' ? 'Premium' : 'Free') : undefined} />}
+        right={<Chevron value={spSession ? (spSession.apiError ? `HTTP ${spSession.apiError.status}` : spSession.user?.product === 'premium' ? 'Premium' : 'Free') : undefined} />}
       />
       <Row
         left={<IconTile name="key" />}

@@ -16,7 +16,7 @@ import RNMaskedView from '@react-native-masked-view/masked-view';
 import { SearchFocus } from '../components/search/SearchFocus';
 import { SearchRail } from '../components/search/SearchRail';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Image } from '../components/kit/Img';
 import { Text, TextInput } from '../components/T';
 import RAnimated, { cancelAnimation, Easing as REasing, FadeInDown, FadeInUp, FadeOutDown, FadeOutUp, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion, useSharedValue as useRShared, withRepeat, withTiming } from 'react-native-reanimated';
@@ -201,6 +201,7 @@ export function SearchScreen() {
   const [spData, setSpData] = useState<{ tracks: Track[]; albums: SpotifyCollectionCard[]; playlists: SpotifyCollectionCard[] } | null>(null);
   const [spFor, setSpFor] = useState<string | null>(null);
   const [spFailed, setSpFailed] = useState(false);
+  const [spErrorStatus, setSpErrorStatus] = useState<number | null>(null);
   const [spErrorMsg, setSpErrorMsg] = useState<string | null>(null);
   const spotifySession = useSpotifySession();
   const [users, setUsers] = useState<UserRow[] | null>(null);
@@ -318,6 +319,7 @@ export function SearchScreen() {
     setSpotifyMode(true);
     setMode('results');
     setSpFailed(false);
+    setSpErrorStatus(null);
     setSpErrorMsg(null);
     if (!spotifySession) {
       setSpData(null);
@@ -335,8 +337,10 @@ export function SearchScreen() {
         if (latestSearch.current !== `spotify:${q}`) return;
         setSpFailed(true);
         if (e instanceof SpotifyApiError) {
+          setSpErrorStatus(e.status);
           setSpErrorMsg(`Spotify (${e.status}): ${e.message}`);
         } else {
+          setSpErrorStatus(null);
           setSpErrorMsg(null);
           checkNetwork();
         }
@@ -364,6 +368,7 @@ export function SearchScreen() {
     setSpData(null);
     setSpFor(null);
     setSpFailed(false);
+    setSpErrorStatus(null);
     setSpErrorMsg(null);
     setUsers(null);
     setUsersFor(null);
@@ -860,19 +865,48 @@ export function SearchScreen() {
           <Text style={{ color: textSecondary, fontSize: 14.5, textAlign: 'center', lineHeight: 20 }}>{tr('search.spotifyNeedLink')}</Text>
         </View>
       ) : spFailed ? (
-        <View style={{ alignItems: 'center', gap: 14, paddingVertical: 28 }}>
-          <Text style={{ color: textSecondary, fontSize: 14.5, textAlign: 'center' }}>
-            {spErrorMsg || tr(offline ? 'offline.section' : 'search.failed')}
+        <View style={{ alignItems: 'center', gap: 12, paddingVertical: 24, paddingHorizontal: 10 }}>
+          <Text style={{ color: text, fontSize: 15, fontWeight: '700', textAlign: 'center' }}>
+            {spErrorStatus === 403 ? tr('spotify.api403Title') : spErrorMsg || tr(offline ? 'offline.section' : 'search.failed')}
           </Text>
-          <Tap
-            kind="button"
-            radius={22}
-            onPress={() => runSpotify(query)}
-            accessibilityLabel={tr('noti.retry')}
-            style={{ height: 44, paddingHorizontal: 22, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.accent }}
-          >
-            <Text style={{ color: theme.colors.onAccent, fontSize: 14.5, fontWeight: '700' }}>{tr('noti.retry')}</Text>
-          </Tap>
+          {!!spErrorMsg && spErrorStatus === 403 && (
+            <Text style={{ color: textSecondary, fontSize: 12.5, textAlign: 'center' }}>{spErrorMsg}</Text>
+          )}
+          {spErrorStatus === 403 && (
+            <Text style={{ color: textSecondary, fontSize: 12.5, lineHeight: 18, textAlign: 'center' }}>{tr('spotify.api403Hint')}</Text>
+          )}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10, marginTop: 4 }}>
+            <Tap
+              kind="button"
+              radius={22}
+              onPress={() => {
+                setSpotifyMode(false);
+                runSearch(query, kind, true);
+              }}
+              style={{ height: 42, paddingHorizontal: 18, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.accent }}
+            >
+              <Text style={{ color: theme.colors.onAccent, fontSize: 13.5, fontWeight: '700' }}>{tr('spotify.searchYtInstead')}</Text>
+            </Tap>
+            {spErrorStatus === 403 && (
+              <Tap
+                kind="button"
+                radius={22}
+                onPress={() => void Linking.openURL('https://developer.spotify.com/dashboard').catch(() => {})}
+                style={{ height: 42, paddingHorizontal: 16, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.surface }}
+              >
+                <Text style={{ color: text, fontSize: 13.5, fontWeight: '700' }}>{tr('spotify.openDashboard')}</Text>
+              </Tap>
+            )}
+            <Tap
+              kind="button"
+              radius={22}
+              onPress={() => runSpotify(query)}
+              accessibilityLabel={tr('noti.retry')}
+              style={{ height: 42, paddingHorizontal: 18, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.surface }}
+            >
+              <Text style={{ color: text, fontSize: 13.5, fontWeight: '700' }}>{tr('noti.retry')}</Text>
+            </Tap>
+          </View>
         </View>
       ) : spFor !== query.trim() || !spData ? (
         <ActivityIndicator color={accentText} style={{ marginTop: 20 }} />

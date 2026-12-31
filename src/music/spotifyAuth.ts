@@ -27,6 +27,7 @@ export type SpotifySession = {
   expiresAt: number;
   clientId: string;
   user?: SpotifyUser;
+  apiError?: { status: number; message: string };
 };
 
 const CHOICE_KEY = 'zyx.musicAccountChoice';
@@ -215,29 +216,43 @@ function encodeForm(params: Record<string, string>): string {
     .join('&');
 }
 
-async function fetchProfile(accessToken: string): Promise<SpotifyUser | undefined> {
+async function fetchProfile(
+  accessToken: string,
+): Promise<{ user?: SpotifyUser; status: number; errorMessage?: string }> {
   try {
     const res = await fetch('https://api.spotify.com/v1/me', {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
-    if (!res.ok) return undefined;
-    const j = (await res.json()) as {
+    const text = await res.text();
+    if (!res.ok) {
+      let msg = '';
+      try {
+        const err = JSON.parse(text) as { error?: { message?: string } };
+        msg = err?.error?.message || '';
+      } catch {}
+      if (!msg) msg = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      return { status: res.status, errorMessage: msg || `HTTP ${res.status}` };
+    }
+    const j = JSON.parse(text) as {
       id?: string;
       display_name?: string;
       email?: string;
       product?: string;
       images?: { url?: string }[];
     };
-    if (!j.id) return undefined;
+    if (!j.id) return { status: 200 };
     return {
-      id: j.id,
-      displayName: j.display_name || j.id,
-      email: j.email,
-      product: j.product,
-      avatar: j.images?.[0]?.url,
+      status: 200,
+      user: {
+        id: j.id,
+        displayName: j.display_name || j.id,
+        email: j.email,
+        product: j.product,
+        avatar: j.images?.[0]?.url,
+      },
     };
-  } catch {
-    return undefined;
+  } catch (e) {
+    return { status: 0, errorMessage: String((e as Error)?.message ?? e) };
   }
 }
 
@@ -381,17 +396,22 @@ export async function signInWithSpotify(
       };
     }
 
-    const user = await fetchProfile(tokData.access_token);
+    const prof = await fetchProfile(tokData.access_token);
     const session: SpotifySession = {
       accessToken: tokData.access_token,
       refreshToken: tokData.refresh_token,
       expiresAt: Date.now() + (tokData.expires_in ?? 3600) * 1000,
       clientId,
-      user,
+      user: prof.user,
+      apiError: prof.status >= 400 ? { status: prof.status, message: prof.errorMessage || `HTTP ${prof.status}` } : undefined,
     };
     kvSet(SESSION_KEY, session);
     setMusicAccountChoice('spotify');
-    log('ui', `spotify linked: ${user?.displayName ?? 'account'} (${user?.product ?? 'unknown'})`);
+    if (session.apiError) {
+      log('error', `spotify linked, but /me returned ${session.apiError.status}: ${session.apiError.message}`);
+    } else {
+      log('ui', `spotify linked: ${prof.user?.displayName ?? 'account'} (${prof.user?.product ?? 'unknown'})`);
+    }
     return { ok: true, session };
   } catch (e) {
     log('error', `spotify sign-in failed: ${String(e)}`);
@@ -450,6 +470,44 @@ export async function getValidSpotifyToken(forceRefresh = false): Promise<string
   }
   const refreshed = await refreshSpotifyToken();
   return refreshed ?? (s.expiresAt > Date.now() ? s.accessToken : null);
+}
+
+export async function testSpotifyApiConnection(): Promise<{ ok: boolean; status: number; message: string }> {
+  const token = await getValidSpotifyToken(true);
+  if (!token) return { ok: false, status: 401, message: 'Not signed in' };
+  const prof = await fetchProfile(token);
+  const current = getSpotifySession();
+  if (current) {
+    kvSet(SESSION_KEY, {
+      ...current,
+      user: prof.user ?? current.user,
+      apiError: prof.status >= 400 ? { status: prof.status, message: prof.errorMessage || `HTTP ${prof.status}` } : undefined,
+    });
+  }
+  if (prof.status >= 400 || prof.status === 0) {
+    return { ok: false, status: prof.status, message: prof.errorMessage || `HTTP ${prof.status}` };
+  }
+  try {
+    const sRes = await fetch('https://api.spotify.com/v1/search?q=test&type=track&limit=1', {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+    });
+    if (!sRes.ok) {
+      const t = await sRes.text();
+      let msg = '';
+      try {
+        msg = (JSON.parse(t) as { error?: { message?: string } })?.error?.message || '';
+      } catch {}
+      if (!msg) msg = t.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      return { ok: false, status: sRes.status, message: msg || `Search HTTP ${sRes.status}` };
+    }
+  } catch (e) {
+    return { ok: false, status: 0, message: String((e as Error)?.message ?? e) };
+  }
+  return {
+    ok: true,
+    status: 200,
+    message: `${prof.user?.displayName || 'Spotify'} (${prof.user?.product || 'unknown'})`,
+  };
 }
 
 export async function signOutSpotify() {
