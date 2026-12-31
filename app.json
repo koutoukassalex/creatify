@@ -481,6 +481,7 @@
     },
     "extra": {
       "spotifyClientId": "",
+      "spotifyRedirectUri": "",
       "eas": {
         "projectId": "7f4dcbef-7a9b-43e4-8cd6-6b6674c0ad03"
       }

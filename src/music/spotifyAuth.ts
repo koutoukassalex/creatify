@@ -1,9 +1,15 @@
 import { useMemo } from 'react';
+import { Linking, Platform } from 'react-native';
 import { sha256 } from '@noble/hashes/sha256';
 import { utf8ToBytes } from '@noble/hashes/utils';
 import { log } from '../data/applog';
 import { kvGet, kvSet, useDbVersion } from '../data/db';
-import { destroySpotifyWebPlayer } from './spotifyWebPlayer';
+import {
+  destroySpotifyWebPlayer,
+  hasSpotifyWebViewNative,
+  runSpotifyOAuthInWebView,
+  runSpotifyOAuthViaLoopback,
+} from './spotifyWebPlayer';
 
 export type MusicAccountChoice = 'spotify' | 'ytmusic' | 'none';
 
@@ -26,6 +32,8 @@ export type SpotifySession = {
 const CHOICE_KEY = 'zyx.musicAccountChoice';
 const SEEN_KEY = 'zyx.musicAccountSeen';
 const CLIENT_KEY = 'zyx.spotifyClientId';
+const REDIRECT_KEY = 'zyx.spotifyRedirectUri';
+const IN_APP_AUTH_KEY = 'zyx.spotifyInAppAuth';
 const SESSION_KEY = 'zyx.spotifySession';
 const FALLBACK_KEY = 'zyx.spotifyFallbackToYt';
 
@@ -41,16 +49,18 @@ const SCOPES = [
   'user-read-recently-played',
 ].join(' ');
 
-function spotifyRedirectUri(): string {
+function spotifyAppScheme(): string {
   let id = '';
   try {
     id = (require('expo-application') as typeof import('expo-application')).applicationId ?? '';
   } catch {}
-  const scheme = id.endsWith('.zyx.lab') ? 'zyx-lab' : id.endsWith('.zyx.beta') ? 'zyx-beta' : 'zyx';
-  return `${scheme}://spotify-callback`;
+  return id.endsWith('.zyx.lab') ? 'zyx-lab' : id.endsWith('.zyx.beta') ? 'zyx-beta' : 'zyx';
 }
 
-export const SPOTIFY_REDIRECT_URI = spotifyRedirectUri();
+const APP_SCHEME = spotifyAppScheme();
+export const DEFAULT_SPOTIFY_REDIRECT_URI = `${APP_SCHEME}://spotify-callback`;
+export const SPOTIFY_LOOPBACK_REDIRECT_URI = 'http://127.0.0.1:8888/callback';
+export const SPOTIFY_REDIRECT_URI = DEFAULT_SPOTIFY_REDIRECT_URI;
 
 function defaultEnvClientId(): string {
   try {
@@ -65,6 +75,19 @@ function defaultEnvClientId(): string {
   return '';
 }
 
+function defaultEnvRedirectUri(): string {
+  try {
+    const envUri = (process.env as Record<string, string | undefined>)?.EXPO_PUBLIC_SPOTIFY_REDIRECT_URI;
+    if (envUri && envUri.trim()) return envUri.trim();
+  } catch {}
+  try {
+    const C = (require('expo-constants') as typeof import('expo-constants')).default;
+    const extraUri = (C.expoConfig?.extra as { spotifyRedirectUri?: string } | undefined)?.spotifyRedirectUri;
+    if (extraUri && extraUri.trim()) return extraUri.trim();
+  } catch {}
+  return DEFAULT_SPOTIFY_REDIRECT_URI;
+}
+
 export function getSpotifyClientId(): string {
   const stored = kvGet<string>(CLIENT_KEY);
   return stored && stored.trim() ? stored.trim() : defaultEnvClientId();
@@ -77,6 +100,34 @@ export function setSpotifyClientId(id: string) {
 export function useSpotifyClientId(): string {
   const v = useDbVersion();
   return useMemo(() => getSpotifyClientId(), [v]);
+}
+
+export function getSpotifyRedirectUri(): string {
+  const stored = kvGet<string>(REDIRECT_KEY);
+  return stored && stored.trim() ? stored.trim() : defaultEnvRedirectUri();
+}
+
+export function setSpotifyRedirectUri(uri: string) {
+  kvSet(REDIRECT_KEY, uri.trim());
+}
+
+export function useSpotifyRedirectUri(): string {
+  const v = useDbVersion();
+  return useMemo(() => getSpotifyRedirectUri(), [v]);
+}
+
+export function getSpotifyInAppAuth(): boolean {
+  const v = kvGet<boolean>(IN_APP_AUTH_KEY);
+  return v === null ? false : v;
+}
+
+export function setSpotifyInAppAuth(on: boolean) {
+  kvSet(IN_APP_AUTH_KEY, on);
+}
+
+export function useSpotifyInAppAuth(): boolean {
+  const v = useDbVersion();
+  return useMemo(() => getSpotifyInAppAuth(), [v]);
 }
 
 export function getMusicAccountChoice(): MusicAccountChoice {
@@ -194,10 +245,60 @@ export type SpotifySignInResult =
   | { ok: true; session: SpotifySession }
   | { ok: false; error: 'missingClientId' | 'cancelled' | 'network' | 'rejected'; detail?: string };
 
-export async function signInWithSpotify(customClientId?: string): Promise<SpotifySignInResult> {
+function parseLoopbackRedirect(uri: string): { host: string; port: number; path: string } | null {
+  const m = uri.match(/^http:\/\/(127\.0\.0\.1|\[::1\]):(\d+)(\/[^?#]*)?(?:\?[^#]*)?$/i);
+  if (!m) return null;
+  const port = Number(m[2]);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) return null;
+  return { host: m[1], port, path: m[3] || '/' };
+}
+
+function isOwnSchemeRedirect(uri: string): boolean {
+  const low = uri.toLowerCase();
+  return low.startsWith(`${APP_SCHEME}://`) || low.startsWith('zyx://');
+}
+
+async function openSystemBrowserAuth(authUrl: string, browserReturnUri: string, redirectPrefix: string): Promise<string | null> {
+  const WebBrowser = require('expo-web-browser') as typeof import('expo-web-browser');
+  return new Promise<string | null>((resolve) => {
+    let settled = false;
+    let sub: { remove: () => void } | null = null;
+    const finish = (url: string | null) => {
+      if (settled) return;
+      settled = true;
+      sub?.remove();
+      resolve(url);
+    };
+    const matches = (u: string) =>
+      u.startsWith(redirectPrefix) || u.startsWith(browserReturnUri) || u.startsWith(`${APP_SCHEME}://`);
+    sub = Linking.addEventListener('url', ({ url }) => {
+      if (url && matches(url)) finish(url);
+    });
+    WebBrowser.openAuthSessionAsync(authUrl, browserReturnUri)
+      .then((res) => {
+        if (settled) return;
+        if (res.type === 'success' && res.url) {
+          finish(res.url);
+          return;
+        }
+        setTimeout(() => {
+          if (!settled) finish(null);
+        }, 400);
+      })
+      .catch(() => finish(null));
+  });
+}
+
+export async function signInWithSpotify(
+  customClientId?: string,
+  options?: { redirectUri?: string; inApp?: boolean },
+): Promise<SpotifySignInResult> {
   const clientId = (customClientId ?? getSpotifyClientId()).trim();
   if (!clientId) return { ok: false, error: 'missingClientId' };
   if (customClientId && customClientId.trim()) setSpotifyClientId(customClientId.trim());
+
+  const redirectUri = (options?.redirectUri ?? getSpotifyRedirectUri()).trim() || DEFAULT_SPOTIFY_REDIRECT_URI;
+  if (options?.redirectUri !== undefined) setSpotifyRedirectUri(redirectUri);
 
   const verifier = randomVerifier(64);
   const challenge = makeCodeChallenge(verifier);
@@ -207,7 +308,7 @@ export async function signInWithSpotify(customClientId?: string): Promise<Spotif
     encodeForm({
       client_id: clientId,
       response_type: 'code',
-      redirect_uri: SPOTIFY_REDIRECT_URI,
+      redirect_uri: redirectUri,
       code_challenge_method: 'S256',
       code_challenge: challenge,
       state,
@@ -216,11 +317,33 @@ export async function signInWithSpotify(customClientId?: string): Promise<Spotif
     });
 
   try {
-    const WebBrowser = require('expo-web-browser') as typeof import('expo-web-browser');
-    const res = await WebBrowser.openAuthSessionAsync(authUrl, SPOTIFY_REDIRECT_URI);
-    if (res.type !== 'success' || !res.url) return { ok: false, error: 'cancelled' };
+    const canInApp = Platform.OS === 'android' && hasSpotifyWebViewNative();
+    const loopback = parseLoopbackRedirect(redirectUri);
+    const ownScheme = isOwnSchemeRedirect(redirectUri);
+    const wantInApp = options?.inApp ?? getSpotifyInAppAuth();
 
-    const parsed = new URL(res.url);
+    let callbackUrl: string | null = null;
+    if (canInApp && (wantInApp || (!ownScheme && !loopback))) {
+      const r = await runSpotifyOAuthInWebView(authUrl, redirectUri, DEFAULT_SPOTIFY_REDIRECT_URI);
+      callbackUrl = r.url;
+    } else if (canInApp && loopback) {
+      const WebBrowser = require('expo-web-browser') as typeof import('expo-web-browser');
+      try {
+        callbackUrl = await runSpotifyOAuthViaLoopback(authUrl, loopback, DEFAULT_SPOTIFY_REDIRECT_URI, () =>
+          WebBrowser.openAuthSessionAsync(authUrl, DEFAULT_SPOTIFY_REDIRECT_URI),
+        );
+      } catch (e) {
+        log('music', `spotify loopback bind failed, using in-app OAuth: ${String(e)}`);
+        const r = await runSpotifyOAuthInWebView(authUrl, redirectUri, DEFAULT_SPOTIFY_REDIRECT_URI);
+        callbackUrl = r.url;
+      }
+    } else {
+      callbackUrl = await openSystemBrowserAuth(authUrl, redirectUri, redirectUri);
+    }
+
+    if (!callbackUrl) return { ok: false, error: 'cancelled' };
+
+    const parsed = new URL(callbackUrl);
     const err = parsed.searchParams.get('error');
     if (err) return { ok: false, error: 'rejected', detail: err };
 
@@ -236,7 +359,7 @@ export async function signInWithSpotify(customClientId?: string): Promise<Spotif
       body: encodeForm({
         grant_type: 'authorization_code',
         code,
-        redirect_uri: SPOTIFY_REDIRECT_URI,
+        redirect_uri: redirectUri,
         client_id: clientId,
         code_verifier: verifier,
       }),

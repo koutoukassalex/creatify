@@ -12,13 +12,17 @@ import { setShowListening, useShowListening } from '../data/presence';
 import React from 'react';
 import { Alert, Platform, ScrollView, Share, StyleSheet, View } from 'react-native';
 import {
+  DEFAULT_SPOTIFY_REDIRECT_URI,
   setSpotifyClientId,
   setSpotifyFallbackToYt,
+  setSpotifyInAppAuth,
+  setSpotifyRedirectUri,
   signInWithSpotify,
   signOutSpotify,
-  SPOTIFY_REDIRECT_URI,
   useSpotifyClientId,
   useSpotifyFallbackToYt,
+  useSpotifyInAppAuth,
+  useSpotifyRedirectUri,
   useSpotifySession,
 } from '../music/spotifyAuth';
 import { getSpotifyWebViewCapability } from '../music/spotifyWebPlayer';
@@ -233,6 +237,8 @@ export function SettingsScreen({ asPage = false }: { asPage?: boolean }) {
   const haptics = useHaptics();
   const spSession = useSpotifySession();
   const spClientId = useSpotifyClientId();
+  const spRedirectUri = useSpotifyRedirectUri();
+  const spInAppAuth = useSpotifyInAppAuth();
   const spFallback = useSpotifyFallbackToYt();
   const [spCap, setSpCap] = React.useState<{ supported: boolean; widevine: boolean } | null>(null);
   React.useEffect(() => {
@@ -247,6 +253,15 @@ export function SettingsScreen({ asPage = false }: { asPage?: boolean }) {
       placeholder: t('spotify.clientIdPlaceholder'),
       submit: t('sheet.save'),
       onSubmit: (v) => setSpotifyClientId(v),
+    });
+
+  const editSpotifyRedirectUri = () =>
+    sheet.openInput({
+      title: t('settings.spotifyRedirectUri'),
+      initial: spRedirectUri,
+      placeholder: DEFAULT_SPOTIFY_REDIRECT_URI,
+      submit: t('sheet.save'),
+      onSubmit: (v) => setSpotifyRedirectUri(v),
     });
 
   const handleSpotifyAccount = () => {
@@ -304,10 +319,25 @@ export function SettingsScreen({ asPage = false }: { asPage?: boolean }) {
       <Row
         left={<IconTile name="key" />}
         title={t('settings.spotifyClientId')}
-        hint={spClientId ? `${spClientId.slice(0, 8)}… · ${SPOTIFY_REDIRECT_URI}` : `${t('settings.spotifyClientIdHint')} (${SPOTIFY_REDIRECT_URI})`}
+        hint={spClientId ? `${spClientId.slice(0, 8)}… · ${spRedirectUri}` : `${t('settings.spotifyClientIdHint')} (${spRedirectUri})`}
         onPress={editSpotifyClientId}
         right={<Chevron />}
       />
+      <Row
+        left={<IconTile name="link" />}
+        title={t('settings.spotifyRedirectUri')}
+        hint={`${spRedirectUri} · ${t('settings.spotifyRedirectUriHint')}`}
+        onPress={editSpotifyRedirectUri}
+        right={<Chevron />}
+      />
+      {Platform.OS === 'android' && (
+        <Row
+          left={<IconTile name="globe" />}
+          title={t('settings.spotifyInAppAuth')}
+          hint={t('settings.spotifyInAppAuthHint')}
+          right={<Toggle value={spInAppAuth} onChange={setSpotifyInAppAuth} />}
+        />
+      )}
       <Row
         left={<IconTile name="swap-horizontal" />}
         title={t('settings.spotifyFallback')}

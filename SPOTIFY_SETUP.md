@@ -16,12 +16,14 @@ This project is based on **ZYX** (`henrywizzrd/zyx`) with an Orpheon-inspired fi
    - When Widevine WebView playback is unavailable (e.g., Spotify Free tier, iOS, Expo Go, or playback error) and **YouTube Music fallback for Spotify** is enabled in Settings, Spotify tracks are automatically matched and played through ZYX's YouTube Music + `expo-audio` engine.
 
 ## Configuring Your Spotify Developer App
-1. Go to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and create an app.
-2. Add the redirect URI:
-   - `zyx://spotify-callback`
+1. Go to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and open or create an app -> **Settings**.
+2. Under **Redirect URIs**, add either:
+   - `zyx://spotify-callback` (app custom scheme — click **Add** then **Save**), **or**
+   - `http://127.0.0.1:8888/callback` (Spotify's standard loopback URI, supported natively by ZYX's Android loopback listener — click **Add** then **Save**).
+   - *(Note: If your Spotify app uses any other Redirect URI such as an `https://` URL, enter that exact URI in ZYX's **Redirect URI** field — ZYX will capture it automatically via the in-app OAuth WebView.)*
 3. Copy your **Client ID** and either:
    - Enter it directly in the **Link music account** onboarding screen or **Settings -> Music accounts -> Spotify Client ID**, **or**
-   - Set `"extra": { "spotifyClientId": "YOUR_CLIENT_ID" }` in `app.json` (or `EXPO_PUBLIC_SPOTIFY_CLIENT_ID` at build time).
+   - Set `"extra": { "spotifyClientId": "YOUR_CLIENT_ID", "spotifyRedirectUri": "" }` in `app.json` (or `EXPO_PUBLIC_SPOTIFY_CLIENT_ID` / `EXPO_PUBLIC_SPOTIFY_REDIRECT_URI` at build time).
 
 ## Building & Running
 Install dependencies (requires Node.js 22+, JDK 17+, and Android SDK):

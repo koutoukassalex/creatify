@@ -38,11 +38,19 @@ class SpotifyWebViewModule : Module() {
   private var initialized = false
   private var latestToken: String = ""
   private var latestDeviceName: String = "ZYX Player"
+  private val oauthHelper by lazy {
+    SpotifyOAuthHelper(mainHandler) { url, error ->
+      val payload = mutableMapOf<String, Any>()
+      if (url != null) payload["url"] = url
+      if (error != null) payload["error"] = error
+      sendEvent("onSpotifyOAuthCallback", payload)
+    }
+  }
 
   override fun definition() = ModuleDefinition {
     Name("SpotifyWebViewPlayer")
 
-    Events("onSpotifyReady", "onSpotifyNotReady", "onSpotifyState", "onSpotifyError")
+    Events("onSpotifyReady", "onSpotifyNotReady", "onSpotifyState", "onSpotifyError", "onSpotifyOAuthCallback")
 
     AsyncFunction("isAvailable") {
       val widevine = runCatching {
@@ -138,13 +146,41 @@ class SpotifyWebViewModule : Module() {
       true
     }
 
+    AsyncFunction("startLoopbackOAuth") { host: String, port: Int, expectedPath: String, appRedirectUri: String ->
+      oauthHelper.startLoopback(host, port, expectedPath, appRedirectUri)
+      true
+    }
+
+    AsyncFunction("stopLoopbackOAuth") {
+      oauthHelper.stopLoopback()
+      true
+    }
+
+    AsyncFunction("openOAuthModal") { authUrl: String, redirectUri: String, appRedirectUri: String ->
+      val activity = appContext.currentActivity
+        ?: throw CodedException("ERR_NO_ACTIVITY", "Current activity is unavailable", null)
+      runOnMainSync {
+        oauthHelper.openWebViewDialog(activity, authUrl, redirectUri, appRedirectUri)
+      }
+      true
+    }
+
+    AsyncFunction("closeOAuthModal") {
+      runOnMainSync { oauthHelper.closeWebViewDialog(silent = true) }
+      true
+    }
+
     AsyncFunction("destroy") {
       runOnMainSync { destroyWebView() }
       true
     }
 
     OnDestroy {
-      mainHandler.post { destroyWebView() }
+      oauthHelper.stopLoopback()
+      mainHandler.post {
+        oauthHelper.closeWebViewDialog(silent = true)
+        destroyWebView()
+      }
     }
   }
 

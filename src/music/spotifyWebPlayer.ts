@@ -27,6 +27,10 @@ interface NativeSpotifyWebView {
   seek(positionMs: number): Promise<boolean>;
   setVolume(volume: number): Promise<boolean>;
   pollState(): Promise<boolean>;
+  startLoopbackOAuth?(host: string, port: number, expectedPath: string, appRedirectUri: string): Promise<boolean>;
+  stopLoopbackOAuth?(): Promise<boolean>;
+  openOAuthModal?(authUrl: string, redirectUri: string, appRedirectUri: string): Promise<boolean>;
+  closeOAuthModal?(): Promise<boolean>;
   destroy(): Promise<boolean>;
   addListener?: (event: string, listener: (payload: any) => void) => Sub;
 }
@@ -177,4 +181,81 @@ export async function destroySpotifyWebPlayer(): Promise<void> {
   initPromise = null;
   if (!native) return;
   await native.destroy().catch(() => {});
+}
+
+export async function runSpotifyOAuthViaLoopback(
+  authUrl: string,
+  loopback: { host: string; port: number; path: string },
+  appRedirectUri: string,
+  launchBrowser: () => Promise<{ type?: string; url?: string }>,
+): Promise<string | null> {
+  if (!native || typeof native.startLoopbackOAuth !== 'function' || typeof native.addListener !== 'function') {
+    return null;
+  }
+  return new Promise<string | null>((resolve, reject) => {
+    let settled = false;
+    let sub: Sub | null = null;
+    const finish = (url: string | null) => {
+      if (settled) return;
+      settled = true;
+      sub?.remove();
+      void native.stopLoopbackOAuth?.().catch(() => {});
+      resolve(url);
+    };
+    sub = native.addListener('onSpotifyOAuthCallback', (ev: { url?: string; error?: string }) => {
+      finish(ev?.url ?? null);
+    });
+    native
+      .startLoopbackOAuth(loopback.host, loopback.port, loopback.path, appRedirectUri)
+      .then(() =>
+        launchBrowser()
+          .catch(() => ({ type: 'cancel' as const }))
+          .then((res) => {
+            if (settled) return;
+            if (res?.type === 'success' && res.url) {
+              finish(res.url);
+              return;
+            }
+            // Brief grace window in case the local loopback socket delivers the callback just as Custom Tabs closes.
+            setTimeout(() => {
+              if (!settled) finish(null);
+            }, 450);
+          }),
+      )
+      .catch((e) => {
+        if (!settled) {
+          settled = true;
+          sub?.remove();
+          void native.stopLoopbackOAuth?.().catch(() => {});
+          reject(e);
+        }
+      });
+  });
+}
+
+export async function runSpotifyOAuthInWebView(
+  authUrl: string,
+  redirectUri: string,
+  appRedirectUri: string,
+): Promise<{ url: string | null; unavailable?: boolean }> {
+  if (!native || typeof native.openOAuthModal !== 'function' || typeof native.addListener !== 'function') {
+    return { url: null, unavailable: true };
+  }
+  return new Promise<{ url: string | null; unavailable?: boolean }>((resolve) => {
+    let settled = false;
+    let sub: Sub | null = null;
+    const finish = (url: string | null) => {
+      if (settled) return;
+      settled = true;
+      sub?.remove();
+      resolve({ url });
+    };
+    sub = native.addListener('onSpotifyOAuthCallback', (ev: { url?: string; error?: string }) => {
+      finish(ev?.url ?? null);
+    });
+    native.openOAuthModal(authUrl, redirectUri, appRedirectUri).catch((e) => {
+      log('error', `spotify in-app OAuth failed: ${String(e)}`);
+      finish(null);
+    });
+  });
 }

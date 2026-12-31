@@ -1,21 +1,26 @@
 // First-boot "Link your music account" step (Orpheon-style AccountChoiceScreen adapted to ZYX's Dot UI):
 // lets the user pick Spotify (OAuth PKCE + Android Widevine WebView playback), YouTube Music (built-in), or None.
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { Text, TextInput } from '../../components/T';
 import { useT } from '../../i18n';
 import {
+  DEFAULT_SPOTIFY_REDIRECT_URI,
   getMusicAccountChoice,
   getSpotifyClientId,
+  getSpotifyInAppAuth,
+  getSpotifyRedirectUri,
   MusicAccountChoice,
   setLinkAccountSeen,
   setMusicAccountChoice,
   setSpotifyClientId,
+  setSpotifyInAppAuth,
+  setSpotifyRedirectUri,
   signInWithSpotify,
   signOutSpotify,
-  SPOTIFY_REDIRECT_URI,
+  SPOTIFY_LOOPBACK_REDIRECT_URI,
   useSpotifySession,
 } from '../../music/spotifyAuth';
 import { Cta, FlowTop } from './Flow';
@@ -38,15 +43,19 @@ export function LinkAccountStep({
 
   const [choice, setChoice] = useState<MusicAccountChoice>(() => (session ? 'spotify' : getMusicAccountChoice()));
   const [clientId, setClientId] = useState(() => getSpotifyClientId());
+  const [redirectUri, setRedirectUri] = useState(() => getSpotifyRedirectUri());
+  const [inAppAuth, setInAppAuth] = useState(() => getSpotifyInAppAuth());
   const [showConfig, setShowConfig] = useState(() => !getSpotifyClientId());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedUri, setCopiedUri] = useState(false);
 
+  const activeRedirectUri = redirectUri.trim() || DEFAULT_SPOTIFY_REDIRECT_URI;
+
   const copyRedirect = () => {
     try {
       const Clipboard = require('expo-clipboard') as typeof import('expo-clipboard');
-      void Clipboard.setStringAsync(SPOTIFY_REDIRECT_URI);
+      void Clipboard.setStringAsync(activeRedirectUri);
       setCopiedUri(true);
       setTimeout(() => setCopiedUri(false), 1800);
     } catch {}
@@ -64,18 +73,25 @@ export function LinkAccountStep({
       return false;
     }
     setSpotifyClientId(id);
+    setSpotifyRedirectUri(activeRedirectUri);
+    setSpotifyInAppAuth(inAppAuth);
     setError(null);
     setBusy(true);
-    const res = await signInWithSpotify(id);
+    const res = await signInWithSpotify(id, { redirectUri: activeRedirectUri, inApp: inAppAuth });
     setBusy(false);
     if (res.ok) {
       setChoice('spotify');
       return true;
     }
     if (res.error === 'missingClientId') setError(t('spotify.needClientId'));
-    else if (res.error === 'cancelled') setError(t('spotify.cancelled'));
-    else if (res.error === 'network') setError(t('auth.network'));
-    else setError(res.detail ? `${t('spotify.failed')}: ${res.detail}` : t('spotify.failed'));
+    else if (res.error === 'cancelled') {
+      setShowConfig(true);
+      setError(t('spotify.cancelled'));
+    } else if (res.error === 'network') setError(t('auth.network'));
+    else {
+      setShowConfig(true);
+      setError(res.detail ? `${t('spotify.failed')}: ${res.detail}` : t('spotify.failed'));
+    }
     return false;
   };
 
@@ -202,12 +218,72 @@ export function LinkAccountStep({
                           style={[styles.input, dotText(14), { color: d.ink }]}
                         />
                       </View>
-                      <Pressable onPress={copyRedirect} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Ionicons name={copiedUri ? 'checkmark-circle' : 'copy-outline'} size={15} color={d.t2} />
-                        <Text numberOfLines={1} style={[dotText(12), { color: d.t2, flex: 1 }]}>
-                          {copiedUri ? t('spotify.uriCopied') : `${t('spotify.redirectUri')}: ${SPOTIFY_REDIRECT_URI}`}
-                        </Text>
-                      </Pressable>
+                      <View style={[styles.field, d.up]}>
+                        <Ionicons name="link-outline" size={17} color={d.t2} />
+                        <TextInput
+                          value={redirectUri}
+                          onChangeText={(v) => {
+                            setRedirectUri(v.trim());
+                            setError(null);
+                          }}
+                          placeholder={t('spotify.redirectUriPlaceholder')}
+                          placeholderTextColor={d.t2}
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          style={[styles.input, dotText(13), { color: d.ink }]}
+                        />
+                      </View>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                        {[DEFAULT_SPOTIFY_REDIRECT_URI, SPOTIFY_LOOPBACK_REDIRECT_URI].map((preset) => {
+                          const active = activeRedirectUri === preset;
+                          return (
+                            <Pressable
+                              key={preset}
+                              onPress={() => {
+                                setRedirectUri(preset);
+                                setError(null);
+                              }}
+                              style={[styles.presetBtn, d.up, active && { borderWidth: 1, borderColor: '#1DB954' }]}
+                            >
+                              <Text style={[dotText(11.5, active), { color: active ? d.ink : d.t2 }]}>{preset}</Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                      {Platform.OS === 'android' && (
+                        <Pressable
+                          onPress={() => {
+                            const next = !inAppAuth;
+                            setInAppAuth(next);
+                            setSpotifyInAppAuth(next);
+                          }}
+                          style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 2 }}
+                        >
+                          <Ionicons
+                            name={inAppAuth ? 'checkmark-circle' : 'ellipse-outline'}
+                            size={18}
+                            color={inAppAuth ? '#1DB954' : d.t2}
+                          />
+                          <Text style={[dotText(12.5), { color: d.ink, flex: 1 }]}>{t('spotify.inAppAuth')}</Text>
+                        </Pressable>
+                      )}
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <Pressable onPress={copyRedirect} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                          <Ionicons name={copiedUri ? 'checkmark-circle' : 'copy-outline'} size={15} color={d.t2} />
+                          <Text numberOfLines={1} style={[dotText(12), { color: d.t2, flex: 1 }]}>
+                            {copiedUri ? t('spotify.uriCopied') : `${t('spotify.redirectUri')}: ${activeRedirectUri}`}
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => void Linking.openURL('https://developer.spotify.com/dashboard').catch(() => {})}
+                          hitSlop={6}
+                        >
+                          <Text style={[dotText(12, true), { color: '#1DB954', textDecorationLine: 'underline' }]}>
+                            {t('spotify.openDashboard')}
+                          </Text>
+                        </Pressable>
+                      </View>
+                      <Text style={[dotText(11.5), { color: d.t2, lineHeight: 16 }]}>{t('spotify.redirectHint')}</Text>
                     </View>
                   )}
 
@@ -243,5 +319,6 @@ const styles = StyleSheet.create({
   badge: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   smallBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 14, borderCurve: 'continuous' },
   field: { height: 46, borderRadius: 14, borderCurve: 'continuous', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
+  presetBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12, borderCurve: 'continuous' },
   input: { flex: 1, paddingVertical: 0 },
 });
