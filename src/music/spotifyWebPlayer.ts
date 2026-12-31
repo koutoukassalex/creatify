@@ -189,7 +189,11 @@ export async function runSpotifyOAuthViaLoopback(
   appRedirectUri: string,
   launchBrowser: () => Promise<{ type?: string; url?: string }>,
 ): Promise<string | null> {
-  if (!native || typeof native.startLoopbackOAuth !== 'function' || typeof native.addListener !== 'function') {
+  const mod = native;
+  const startLoopback = mod?.startLoopbackOAuth?.bind(mod);
+  const stopLoopback = mod?.stopLoopbackOAuth?.bind(mod);
+  const addListener = mod?.addListener?.bind(mod);
+  if (!mod || !startLoopback || !addListener) {
     return null;
   }
   return new Promise<string | null>((resolve, reject) => {
@@ -199,14 +203,13 @@ export async function runSpotifyOAuthViaLoopback(
       if (settled) return;
       settled = true;
       sub?.remove();
-      void native.stopLoopbackOAuth?.().catch(() => {});
+      void stopLoopback?.().catch(() => {});
       resolve(url);
     };
-    sub = native.addListener('onSpotifyOAuthCallback', (ev: { url?: string; error?: string }) => {
+    sub = addListener('onSpotifyOAuthCallback', (ev: { url?: string; error?: string }) => {
       finish(ev?.url ?? null);
     });
-    native
-      .startLoopbackOAuth(loopback.host, loopback.port, loopback.path, appRedirectUri)
+    startLoopback(loopback.host, loopback.port, loopback.path, appRedirectUri)
       .then(() =>
         launchBrowser()
           .catch(() => ({ type: 'cancel' as const }))
@@ -226,7 +229,7 @@ export async function runSpotifyOAuthViaLoopback(
         if (!settled) {
           settled = true;
           sub?.remove();
-          void native.stopLoopbackOAuth?.().catch(() => {});
+          void stopLoopback?.().catch(() => {});
           reject(e);
         }
       });
@@ -238,7 +241,10 @@ export async function runSpotifyOAuthInWebView(
   redirectUri: string,
   appRedirectUri: string,
 ): Promise<{ url: string | null; unavailable?: boolean }> {
-  if (!native || typeof native.openOAuthModal !== 'function' || typeof native.addListener !== 'function') {
+  const mod = native;
+  const openModal = mod?.openOAuthModal?.bind(mod);
+  const addListener = mod?.addListener?.bind(mod);
+  if (!mod || !openModal || !addListener) {
     return { url: null, unavailable: true };
   }
   return new Promise<{ url: string | null; unavailable?: boolean }>((resolve) => {
@@ -250,10 +256,10 @@ export async function runSpotifyOAuthInWebView(
       sub?.remove();
       resolve({ url });
     };
-    sub = native.addListener('onSpotifyOAuthCallback', (ev: { url?: string; error?: string }) => {
+    sub = addListener('onSpotifyOAuthCallback', (ev: { url?: string; error?: string }) => {
       finish(ev?.url ?? null);
     });
-    native.openOAuthModal(authUrl, redirectUri, appRedirectUri).catch((e) => {
+    openModal(authUrl, redirectUri, appRedirectUri).catch((e) => {
       log('error', `spotify in-app OAuth failed: ${String(e)}`);
       finish(null);
     });
