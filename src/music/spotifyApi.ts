@@ -76,9 +76,10 @@ async function spFetch<T>(pathOrUrl: string, init: RequestInit = {}): Promise<T>
     if (res.status === 401 && attempt === 0) continue;
     if (res.status === 204) return undefined as T;
     const text = await res.text();
-    let parsed: { error?: { status?: number; message?: string; reason?: string } } | null = null;
+    type SpotifyErrorEnvelope = { error?: { status?: number; message?: string; reason?: string } };
+    let parsed: SpotifyErrorEnvelope | null = null;
     try {
-      parsed = text ? (JSON.parse(text) as typeof parsed) : null;
+      parsed = text ? (JSON.parse(text) as SpotifyErrorEnvelope) : null;
     } catch {}
     if (!res.ok) {
       const msg = parsed?.error?.message || `Spotify API HTTP ${res.status}`;
