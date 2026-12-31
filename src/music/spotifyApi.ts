@@ -82,8 +82,9 @@ async function spFetch<T>(pathOrUrl: string, init: RequestInit = {}): Promise<T>
       parsed = text ? (JSON.parse(text) as SpotifyErrorEnvelope) : null;
     } catch {}
     if (!res.ok) {
-      const msg = parsed?.error?.message || `Spotify API HTTP ${res.status}`;
+      const msg = parsed?.error?.message || text.trim().slice(0, 160) || `Spotify API HTTP ${res.status}`;
       const reason = parsed?.error?.reason;
+      log('error', `spotify api ${res.status} (${url.replace('https://api.spotify.com/v1', '')}): ${msg}`);
       throw new SpotifyApiError(msg, res.status, reason);
     }
     return (parsed ?? {}) as T;
@@ -99,6 +100,7 @@ export async function fetchMySpotifyPlaylists(limit = 30): Promise<SpotifyCollec
       owner?: { display_name?: string };
       images?: RawImage[];
       tracks?: { total?: number };
+      items?: { total?: number };
     }[];
   }>(`/me/playlists?limit=${Math.min(50, limit)}`);
   return (data.items ?? [])
@@ -109,7 +111,7 @@ export async function fetchMySpotifyPlaylists(limit = 30): Promise<SpotifyCollec
       title: p.name!,
       subtitle: p.owner?.display_name || 'Spotify',
       thumb: bestImage(p.images),
-      count: p.tracks?.total,
+      count: p.items?.total ?? p.tracks?.total,
     }));
 }
 
@@ -132,13 +134,16 @@ export async function fetchMySpotifyAlbums(limit = 30): Promise<SpotifyCollectio
     }));
 }
 
+type PlaylistEntry = { track?: RawTrack | null; item?: RawTrack | null };
+
 export async function fetchMySpotifyLikedTracks(maxTracks = 200): Promise<Track[]> {
   const out: Track[] = [];
   let url: string | null = '/me/tracks?limit=50';
   while (url && out.length < maxTracks) {
-    const page: { items?: { track?: RawTrack }[]; next?: string | null } = await spFetch(url);
-    for (const item of page.items ?? []) {
-      const mapped = item.track ? mapSpotifyTrack(item.track) : null;
+    const page: { items?: PlaylistEntry[]; next?: string | null } = await spFetch(url);
+    for (const entry of page.items ?? []) {
+      const raw = entry.item ?? entry.track;
+      const mapped = raw ? mapSpotifyTrack(raw) : null;
       if (mapped) out.push(mapped);
     }
     url = page.next ?? null;
@@ -155,19 +160,26 @@ export async function fetchSpotifyPlaylistCollection(
     description?: string;
     images?: RawImage[];
     owner?: { display_name?: string };
-    tracks?: { items?: { track?: RawTrack }[]; next?: string | null };
+    tracks?: { items?: PlaylistEntry[]; next?: string | null };
+    items?: { items?: PlaylistEntry[]; next?: string | null };
   }>(`/playlists/${encodeURIComponent(playlistId)}`);
 
+  const container = meta.items ?? meta.tracks;
   const tracks: Track[] = [];
-  for (const item of meta.tracks?.items ?? []) {
-    const mapped = item.track ? mapSpotifyTrack(item.track) : null;
+  for (const entry of container?.items ?? []) {
+    const raw = entry.item ?? entry.track;
+    const mapped = raw ? mapSpotifyTrack(raw) : null;
     if (mapped) tracks.push(mapped);
   }
-  let nextUrl = meta.tracks?.next ?? null;
+  let nextUrl: string | null = container?.next ?? null;
+  if (!container) {
+    nextUrl = `/playlists/${encodeURIComponent(playlistId)}/items?limit=50`;
+  }
   while (nextUrl && tracks.length < maxTracks) {
-    const page: { items?: { track?: RawTrack }[]; next?: string | null } = await spFetch(nextUrl);
-    for (const item of page.items ?? []) {
-      const mapped = item.track ? mapSpotifyTrack(item.track) : null;
+    const page: { items?: PlaylistEntry[]; next?: string | null } = await spFetch(nextUrl);
+    for (const entry of page.items ?? []) {
+      const raw = entry.item ?? entry.track;
+      const mapped = raw ? mapSpotifyTrack(raw) : null;
       if (mapped) tracks.push(mapped);
     }
     nextUrl = page.next ?? null;
@@ -218,21 +230,46 @@ export async function fetchSpotifyAlbumCollection(
 
 export async function searchSpotifyCatalog(
   query: string,
-  limit = 15
+  limit = 10
 ): Promise<{ tracks: Track[]; albums: SpotifyCollectionCard[]; playlists: SpotifyCollectionCard[] }> {
-  const q = encodeURIComponent(query.trim());
-  const data = await spFetch<{
-    tracks?: { items?: RawTrack[] };
-    albums?: { items?: (RawAlbum & { total_tracks?: number })[] };
-    playlists?: { items?: ({ id?: string; name?: string; owner?: { display_name?: string }; images?: RawImage[]; tracks?: { total?: number } } | null)[] };
-  }>(`/search?q=${q}&type=track,album,playlist&limit=${limit}`);
+  const trimmed = query.trim().slice(0, 200);
+  if (!trimmed) return { tracks: [], albums: [], playlists: [] };
+  const q = encodeURIComponent(trimmed);
+  // Spotify Web API (Feb 2026+) caps GET /search limit at 10
+  const safeLimit = Math.min(10, Math.max(1, limit));
+
+  type SearchPayload = {
+    tracks?: { items?: (RawTrack | null)[] };
+    albums?: { items?: ((RawAlbum & { total_tracks?: number }) | null)[] };
+    playlists?: {
+      items?: ({
+        id?: string;
+        name?: string;
+        owner?: { display_name?: string };
+        images?: RawImage[];
+        tracks?: { total?: number };
+        items?: { total?: number };
+      } | null)[];
+    };
+  };
+
+  let data: SearchPayload;
+  try {
+    data = await spFetch<SearchPayload>(`/search?q=${q}&type=track,album,playlist&limit=${safeLimit}`);
+  } catch (e) {
+    if (e instanceof SpotifyApiError && e.status === 400) {
+      data = await spFetch<SearchPayload>(`/search?q=${q}&type=track&limit=${Math.min(5, safeLimit)}`);
+    } else {
+      throw e;
+    }
+  }
 
   const tracks = (data.tracks?.items ?? [])
-    .map((t) => mapSpotifyTrack(t))
+    .map((t) => (t ? mapSpotifyTrack(t) : null))
     .filter((x): x is Track => !!x);
 
   const albums = (data.albums?.items ?? [])
-    .filter((a) => !!a?.id && !!a.name)
+    .filter((a): a is RawAlbum & { total_tracks?: number } => !!a?.id && !!a.name)
     .map((a) => ({
       id: a.id!,
       kind: 'album' as const,
@@ -243,14 +280,25 @@ export async function searchSpotifyCatalog(
     }));
 
   const playlists = (data.playlists?.items ?? [])
-    .filter((p): p is { id: string; name: string; owner?: { display_name?: string }; images?: RawImage[]; tracks?: { total?: number } } => !!p?.id && !!p.name)
+    .filter(
+      (
+        p
+      ): p is {
+        id: string;
+        name: string;
+        owner?: { display_name?: string };
+        images?: RawImage[];
+        tracks?: { total?: number };
+        items?: { total?: number };
+      } => !!p?.id && !!p.name
+    )
     .map((p) => ({
       id: p.id,
       kind: 'playlist' as const,
       title: p.name,
       subtitle: p.owner?.display_name || 'Spotify',
       thumb: bestImage(p.images),
-      count: p.tracks?.total,
+      count: p.items?.total ?? p.tracks?.total,
     }));
 
   return { tracks, albums, playlists };

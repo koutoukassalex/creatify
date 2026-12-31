@@ -32,7 +32,7 @@ import { useContentInsets } from '../components/FloatingDock';
 import { genres, type Track } from '../data/mock';
 import { useLibrary, type LibraryEntry } from '../data/library';
 import { musicSupported, toTrack, ytmusic } from '../music/lazy';
-import { searchSpotifyCatalog, type SpotifyCollectionCard } from '../music/spotifyApi';
+import { searchSpotifyCatalog, SpotifyApiError, type SpotifyCollectionCard } from '../music/spotifyApi';
 import { useSpotifySession } from '../music/spotifyAuth';
 import type { Card, GenreGroup, SearchKind, SearchResults, SuggestItem, Suggestions } from '../music/ytmusic';
 import { cacheGet, cacheSet, kvGet, kvSet, useDbVersion } from '../data/db';
@@ -201,6 +201,7 @@ export function SearchScreen() {
   const [spData, setSpData] = useState<{ tracks: Track[]; albums: SpotifyCollectionCard[]; playlists: SpotifyCollectionCard[] } | null>(null);
   const [spFor, setSpFor] = useState<string | null>(null);
   const [spFailed, setSpFailed] = useState(false);
+  const [spErrorMsg, setSpErrorMsg] = useState<string | null>(null);
   const spotifySession = useSpotifySession();
   const [users, setUsers] = useState<UserRow[] | null>(null);
   const [usersFor, setUsersFor] = useState<string | null>(null);
@@ -317,6 +318,7 @@ export function SearchScreen() {
     setSpotifyMode(true);
     setMode('results');
     setSpFailed(false);
+    setSpErrorMsg(null);
     if (!spotifySession) {
       setSpData(null);
       setSpFor(q);
@@ -329,8 +331,15 @@ export function SearchScreen() {
         setSpData(res);
         setSpFor(q);
       })
-      .catch(() => {
-        if (latestSearch.current === `spotify:${q}`) setSpFailed(true);
+      .catch((e) => {
+        if (latestSearch.current !== `spotify:${q}`) return;
+        setSpFailed(true);
+        if (e instanceof SpotifyApiError) {
+          setSpErrorMsg(`Spotify (${e.status}): ${e.message}`);
+        } else {
+          setSpErrorMsg(null);
+          checkNetwork();
+        }
       });
   };
 
@@ -354,6 +363,8 @@ export function SearchScreen() {
     setSpotifyMode(false);
     setSpData(null);
     setSpFor(null);
+    setSpFailed(false);
+    setSpErrorMsg(null);
     setUsers(null);
     setUsersFor(null);
   };
@@ -849,9 +860,20 @@ export function SearchScreen() {
           <Text style={{ color: textSecondary, fontSize: 14.5, textAlign: 'center', lineHeight: 20 }}>{tr('search.spotifyNeedLink')}</Text>
         </View>
       ) : spFailed ? (
-        <Tap kind="button" radius={12} onPress={() => runSpotify(query)}>
-          <Text style={{ color: textSecondary }}>{tr('search.failed')}</Text>
-        </Tap>
+        <View style={{ alignItems: 'center', gap: 14, paddingVertical: 28 }}>
+          <Text style={{ color: textSecondary, fontSize: 14.5, textAlign: 'center' }}>
+            {spErrorMsg || tr(offline ? 'offline.section' : 'search.failed')}
+          </Text>
+          <Tap
+            kind="button"
+            radius={22}
+            onPress={() => runSpotify(query)}
+            accessibilityLabel={tr('noti.retry')}
+            style={{ height: 44, paddingHorizontal: 22, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.accent }}
+          >
+            <Text style={{ color: theme.colors.onAccent, fontSize: 14.5, fontWeight: '700' }}>{tr('noti.retry')}</Text>
+          </Tap>
+        </View>
       ) : spFor !== query.trim() || !spData ? (
         <ActivityIndicator color={accentText} style={{ marginTop: 20 }} />
       ) : !spData.tracks.length && !spData.albums.length && !spData.playlists.length ? (
