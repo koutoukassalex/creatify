@@ -5,6 +5,7 @@ import { Image } from 'expo-image';
 import type { Track } from '../data/mock';
 import { Grey, GreyBox, greyOn } from './kit/Img';
 import { localCover } from '../data/downloads';
+import { useLiteMode } from '../theme/liteMode';
 
 // Ảnh video YouTube: i.ytimg.com/vi/<id>/<tên>.jpg (default, mqdefault, hqdefault, sddefault...)
 const YT_VIDEO = /^(https?:\/\/i\d?\.ytimg\.com\/vi(?:_webp)?\/[^/]+)\/[^/?]+\.(?:jpg|webp)(?:\?.*)?$/;
@@ -39,10 +40,12 @@ export function prefetchThumbs(urls: (string | undefined)[], size: number) {
 // Dùng expo-image: lưu ảnh vào bộ nhớ + ổ đĩa (mở lại trang / mở lại app là hiện ngay, không tải lại),
 // giải mã ảnh ở luồng nền, và hiện mờ dần thay vì bật ra
 export function SmartImage({ url, size, style, blurRadius, fit = 'cover' }: { url: string; size: number; style?: any; blurRadius?: number; fit?: 'cover' | 'contain' }) {
+  const lite = useLiteMode();
+  const reqSize = lite ? Math.min(size, 320) : size;
   // 13/12: a downloaded song keeps its cover as a file. Big pictures (the players) use it first, so they show with no
   // network; small ones keep their light network size and only fall back to the file
   const local = localCover(url);
-  const net = thumbCandidates(url, size);
+  const net = thumbCandidates(url, reqSize);
   const list = !local ? net : size >= 300 ? [local, ...net] : [...net, local];
   const [state, setState] = useState({ url, i: 0 });
   const i = state.url === url ? state.i : 0; // đổi bài thì bắt đầu lại từ link tốt nhất
@@ -52,7 +55,7 @@ export function SmartImage({ url, size, style, blurRadius, fit = 'cover' }: { ur
       source={{ uri: list[Math.min(i, list.length - 1)] }}
       contentFit={fit}
       cachePolicy="memory-disk"
-      transition={160}
+      transition={lite ? 0 : 160}
       recyclingKey={url}
       blurRadius={blurRadius}
       style={grey ? StyleSheet.absoluteFill : style}

@@ -31,6 +31,7 @@ import { useActionSheet } from '../components/ActionSheet';
 import { Text } from '../components/T';
 import Animated, { useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
 import { useRotateEnter } from '../components/rotateEnter';
+import { setLiteMode, useLiteMode } from '../theme/liteMode';
 import { useTheme } from '../theme/ThemeProvider';
 import { useContentInsets } from '../components/FloatingDock';
 import { LANGUAGES, useT } from '../i18n';
@@ -235,6 +236,7 @@ export function SettingsScreen({ asPage = false }: { asPage?: boolean }) {
   );
 
   const haptics = useHaptics();
+  const liteMode = useLiteMode();
   const spSession = useSpotifySession();
   const spClientId = useSpotifyClientId();
   const spRedirectUri = useSpotifyRedirectUri();
@@ -358,11 +360,12 @@ export function SettingsScreen({ asPage = false }: { asPage?: boolean }) {
     </Group>
   );
 
-  // Listening: listening history (museum), Spotify import
+  // Listening: listening history (museum), Spotify import, Lite mode
   const playback = (
     <Group label={t('settings.group.playback')} color={GROUP_COLORS.sky}>
       {/* Crossfade moved to the Audio mode sheet (23/12) */}
-      <Row first left={<IconTile name="phone-portrait" />} title={t('settings.haptics')} hint={t('settings.hapticsHint')} right={<Toggle value={haptics} onChange={setHaptics} />} />
+      <Row first left={<IconTile name="speedometer" />} title={t('settings.liteMode')} hint={t('settings.liteModeHint')} right={<Toggle value={liteMode} onChange={setLiteMode} />} />
+      <Row left={<IconTile name="phone-portrait" />} title={t('settings.haptics')} hint={t('settings.hapticsHint')} right={<Toggle value={haptics} onChange={setHaptics} />} />
       <Row left={<IconTile name="eye-off" />} title={t('settings.historyPause')} hint={t('settings.historyPauseHint')} right={<Toggle value={historyOff} onChange={setHistoryPaused} />} />
       <Row left={<IconTile name="time" />} title={t('museum.rowTitle')} right={<Chevron />} onPress={() => push({ type: 'stats' })} />
       {/* Import playlists from other apps (28/11): Spotify first */}

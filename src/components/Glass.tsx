@@ -10,6 +10,7 @@ import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reani
 
 const MaskedView = RNMaskedView as unknown as React.ComponentType<any>;
 import { useTheme } from '../theme/ThemeProvider';
+import { useLiteMode } from '../theme/liteMode';
 import { POP_DARK, popMode, shapeMode } from '../theme/pop';
 import { Ionicons } from '@expo/vector-icons';
 import { SmartImage } from './Cover';
@@ -284,6 +285,7 @@ export function GlassFill({ sunk,
   const glassRgb = forceDark ? '22,22,26' : theme.colors.glassRgb;
   const glassTint = forceDark ? 'dark' : theme.colors.glassTint;
   const g = useGlass();
+  const lite = useLiteMode();
   const engine = useGlassEngine();
   const blurTarget = useContext(BlurTargetCtx);
   const insideTarget = useContext(InsideBlurTargetCtx);
@@ -386,18 +388,18 @@ export function GlassFill({ sunk,
   // the system's live blur of whatever is really behind (cheap there), kept light, under the same wash and soft rim.
   // Android keeps the refracted background (its live blur is redrawn every frame).
   // Android 12+, Test glass "see-through dock": floating glass outside the pages blurs what is really behind it
-  const androidSee = Platform.OS === 'android' && Number(Platform.Version) >= 31 && engine.dockBlur && !!blurTarget && !insideTarget && (dock || chrome);
+  const androidSee = !lite && Platform.OS === 'android' && Number(Platform.Version) >= 31 && engine.dockBlur && !!blurTarget && !insideTarget && (dock || chrome);
   // 16/12 evening (Tyson): the iOS dock is see-through again (bending only the app background made it a flat grey lid),
   // but with a heavier live blur than before, so the cards under it melt into soft colour instead of the streaks he
   // disliked; the cushion edge is still drawn over its rim. Cards keep their refraction, drawn by the page's layer.
-  const seeThrough = (!!look.pillow && (dock || chrome) && ios && real) || androidSee;
-  const canLens = real && lens && !noLens && !seeThrough && theme.glass.lens !== false && !!backdrop.image;
+  const seeThrough = !lite && ((!!look.pillow && (dock || chrome) && ios && real) || androidSee);
+  const canLens = !lite && real && lens && !noLens && !seeThrough && theme.glass.lens !== false && !!backdrop.image;
   const img = canLens && LensMod?.lensAvailable() ? backdrop.blurred(frost) : null;
   // what the bent edge band reads near the rim: the same background a few points softer (Lens.tsx)
   const softImg = img ? backdrop.blurred(frost + (look.pillow ? 6 : 5)) ?? img : null;
   // Bent edge on the see-through dock: the live blur stays, and the cushion edge is drawn over its rim
   // 16/12: on by default (Tyson picked "see-through + bent edge" for the dock once the real iOS glass was dropped)
-  const edgeOn = seeThrough && !!look.pillow && real && lens && !noLens && theme.glass.lens !== false && !!backdrop.image && !!LensMod?.lensAvailable();
+  const edgeOn = !lite && seeThrough && !!look.pillow && real && lens && !noLens && theme.glass.lens !== false && !!backdrop.image && !!LensMod?.lensAvailable();
   const edgeImg = edgeOn ? backdrop.blurred(frost) : null;
   const edgeSoft = edgeImg ? backdrop.blurred(frost + 6) ?? edgeImg : null;
   return (
@@ -407,7 +409,7 @@ export function GlassFill({ sunk,
       ) : (
         // 07/12: refraction switched off on Android (weak-phone mode) = clear glass with no live blur either (Android's
         // blur re-renders every frame); iOS keeps its blur, which the system draws cheaply
-        real && (androidSee || !(theme.glass.lens === false && !ios)) && (
+        !lite && real && (androidSee || !(theme.glass.lens === false && !ios)) && (
           <BlurView
             intensity={seeThrough ? (androidSee ? Math.round(10 + 16 * g.level) : Math.round(38 + 20 * g.level)) : Math.round(Math.min(100, (ios ? 10 : 6) + frost * 7))}
             tint={dark ? 'dark' : 'light'}
@@ -437,8 +439,9 @@ export function GlassFill({ sunk,
 //  4. vệt phản chiếu chéo nhẹ trên mặt
 // Bóng đổ do khung bên ngoài lo (glassShadow)
 export function ArtSlab({ track, size, radius }: { track: Track; size: number; radius: number }) {
+  const lite = useLiteMode();
   const E = Math.max(4, Math.round(size * 0.085)); // bề rộng mép vát
-  const masks = Platform.OS !== 'web';
+  const masks = Platform.OS !== 'web' && !lite;
   const round = [StyleSheet.absoluteFill, SQUIRCLE, { borderRadius: radius }];
   const ring = (w: number) => <View style={[StyleSheet.absoluteFill, SQUIRCLE, { borderRadius: radius, borderWidth: w, borderColor: '#000' }]} />;
   // Dot / Material: the cover as it is — no gloss, no refracting rim (flat styles draw no glass)

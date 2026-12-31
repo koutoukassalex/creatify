@@ -19,6 +19,8 @@ import { isSpotifyTrack, resolveSpotifyFallbackAudioUrl, resolveSpotifyToYtId, s
 import { getSpotifyFallbackToYt, getSpotifySession } from '../music/spotifyAuth';
 import {
   activateSpotifyWebPlayer,
+  destroySpotifyWebPlayer,
+  getActiveSpotifyDeviceId,
   getLastSpotifyWebError,
   hasSpotifyWebViewNative,
   onSpotifyWebError,
@@ -28,6 +30,7 @@ import {
   seekSpotifyWebPlayer,
   setSpotifyWebVolume,
 } from '../music/spotifyWebPlayer';
+import { isLiteMode } from '../theme/liteMode';
 import { useTheme } from '../theme/ThemeProvider';
 import { makeT } from '../i18n';
 
@@ -233,6 +236,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const spotifyActiveRef = useRef(false);
   const spotifyTrackUriRef = useRef<string | null>(null);
   const spotifyStartAt = useRef(0);
+  const spotifyUnloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelSpotifyUnload = useCallback(() => {
+    if (spotifyUnloadTimer.current) {
+      clearTimeout(spotifyUnloadTimer.current);
+      spotifyUnloadTimer.current = null;
+    }
+  }, []);
+  const scheduleSpotifyUnload = useCallback((delayMs: number) => {
+    if (spotifyUnloadTimer.current) clearTimeout(spotifyUnloadTimer.current);
+    spotifyUnloadTimer.current = setTimeout(() => {
+      spotifyUnloadTimer.current = null;
+      if (!spotifyActiveRef.current || !isPlayingRef.current) {
+        flog('unloading idle spotify webview to free RAM', 'music');
+        void destroySpotifyWebPlayer();
+      }
+    }, Math.max(0, delayMs));
+  }, []);
   const loadingRef = useRef(false);
   const endedFor = useRef(-1); // lần tải nào đã báo hết bài rồi, tránh nhảy bài hai lần
   const reqId = useRef(0); // chống chạy lộn khi bấm bài liên tục
@@ -294,7 +314,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const id = ++reqId.current;
     loadingRef.current = true;
     // Tải trước ảnh bìa lớn để lúc mở player ảnh đã sẵn, không bị giật
-    if (t.thumb && musicSupported) ExpoImage.prefetch(bigThumb(t.thumb, 1200), 'memory-disk').catch(() => {});
+    if (t.thumb && musicSupported) ExpoImage.prefetch(bigThumb(t.thumb, isLiteMode() ? 480 : 1200), 'memory-disk').catch(() => {});
     setLoading(true);
     setFailed(false);
     failedRef.current = false;
@@ -310,6 +330,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     try {
       const localFile = localUri(t.id);
       if (!localFile && !forceFallback && isSpotifyTrack(t)) {
+        cancelSpotifyUnload();
         if (!spotifyActiveRef.current) {
           userToggleAt.current = Date.now();
           try {
@@ -347,11 +368,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
         spotifyActiveRef.current = false;
         spotifyTrackUriRef.current = null;
+        if (getActiveSpotifyDeviceId()) scheduleSpotifyUnload(isLiteMode() ? 0 : 2500);
         showToast('spotify.fallbackNotice');
       } else if (spotifyActiveRef.current) {
         spotifyActiveRef.current = false;
         spotifyTrackUriRef.current = null;
         void pauseSpotifyWebPlayer();
+        scheduleSpotifyUnload(isLiteMode() ? 0 : 3000);
+      } else if (getActiveSpotifyDeviceId()) {
+        scheduleSpotifyUnload(isLiteMode() ? 0 : 3000);
       }
 
       // First song while the YouTube player is not analysed yet: the analysis can block the app for 10-15 s on Android.
@@ -804,7 +829,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const cur = indexRef.current;
       if (auto && repeatRef.current === 'one') {
         if (spotifyActiveRef.current) {
-          void seekSpotifyWebPlayer(0).then(() => resumeSpotifyWebPlayer());
+          if (getActiveSpotifyDeviceId()) {
+            void seekSpotifyWebPlayer(0).then(() => resumeSpotifyWebPlayer());
+          } else if (q[cur]) {
+            void load(q[cur]);
+          }
           return;
         }
         const p = audio().getPlayer();
@@ -921,7 +950,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setIsPlaying(false);
         playClock.playing = false;
         void pauseSpotifyWebPlayer();
+        scheduleSpotifyUnload(isLiteMode() ? 10_000 : 45_000);
       } else {
+        cancelSpotifyUnload();
+        if (!getActiveSpotifyDeviceId()) {
+          const cur = queueRef.current[indexRef.current];
+          if (cur) {
+            pendingSeek.current = progressRef.current > 1 ? { qid: cur.qid, at: progressRef.current } : null;
+            void load(cur);
+          }
+          return;
+        }
         isPlayingRef.current = true;
         setIsPlaying(true);
         playClock.playing = true;
@@ -933,7 +972,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const p = audio().getPlayer();
     if (p.playing) p.pause();
     else p.play();
-  }, [load]);
+  }, [load, cancelSpotifyUnload, scheduleSpotifyUnload]);
 
   const pause = useCallback(() => {
     if (!musicSupported) return;
@@ -943,6 +982,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setIsPlaying(false);
         playClock.playing = false;
         void pauseSpotifyWebPlayer();
+        scheduleSpotifyUnload(isLiteMode() ? 10_000 : 45_000);
         return;
       }
       const p = audio().getPlayer();
@@ -950,7 +990,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       userToggleAt.current = Date.now(); // the app asked for this pause, so it is not logged as "stopped by the system"
       p.pause();
     } catch {}
-  }, []);
+  }, [scheduleSpotifyUnload]);
 
   const seekTo = useCallback((s: number) => {
     if (!musicSupported || queueRef.current.length === 0) return;
@@ -968,11 +1008,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       progressRef.current = pos;
       playClock.t = pos;
       playClock.at = Date.now();
-      void seekSpotifyWebPlayer(pos * 1000);
+      if (getActiveSpotifyDeviceId()) {
+        void seekSpotifyWebPlayer(pos * 1000);
+      } else {
+        const cur = queueRef.current[indexRef.current];
+        if (cur) {
+          pendingSeek.current = pos > 1 ? { qid: cur.qid, at: pos } : null;
+          if (isPlayingRef.current) void load(cur);
+        }
+      }
       return;
     }
     audio().getPlayer().seekTo(pos);
-  }, []);
+  }, [load]);
 
   const lastPst = useRef('');
   // Lưới an toàn khi nhạc tự đứng:
@@ -1065,6 +1113,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setIsPlaying(false);
         playClock.playing = false;
         void pauseSpotifyWebPlayer();
+        scheduleSpotifyUnload(10_000);
       });
       if (whySleep) flog(whySleep, 'music');
       void setSpotifyWebVolume(audio().getUserVolume() * audio().getSleepFade());
@@ -1273,6 +1322,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setIsPlaying(false);
         playClock.playing = false;
         void pauseSpotifyWebPlayer();
+        scheduleSpotifyUnload(10_000);
       });
       if (whySleep) flog(whySleep, 'music');
       void setSpotifyWebVolume(audio().getUserVolume() * audio().getSleepFade());
@@ -1404,6 +1454,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setIsPlaying(false);
         playClock.playing = false;
         void pauseSpotifyWebPlayer();
+        scheduleSpotifyUnload(10_000);
       });
       if (whySleep) flog(whySleep, 'music');
       void setSpotifyWebVolume(audio().getUserVolume() * audio().getSleepFade());

@@ -94,6 +94,7 @@ import { LiveTabScreen } from './src/screens/LiveTabScreen';
 import { AlexMessageHost } from './src/components/AlexMessage';
 import { RoomSync } from './src/components/RoomSync';
 import { loadFonts } from './src/theme/fonts';
+import { isLiteMode } from './src/theme/liteMode';
 import { installDeviceReport } from './src/data/deviceReport';
 
 // Pop title font: start loading as soon as the bundle runs (does not block the first screen)
@@ -755,6 +756,7 @@ function Root() {
   // startTransition: React dựng từng chút một, nhường máy khi cậu đang chạm / cuộn → không gây khựng
   const [preTab, setPreTab] = useState<PageTab | null>(null);
   useEffect(() => {
+    if (isLiteMode()) return;
     let off = false;
     let timer: ReturnType<typeof setTimeout>;
     // Chờ lúc rảnh, nhưng tối đa 1,5 giây: requestIdleCallback có thể KHÔNG BAO GIỜ chạy khi màn hình luôn có chuyển động

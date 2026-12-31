@@ -7,6 +7,7 @@
 import { useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 import { kvGet, kvSet } from '../../data/db';
+import { useLiteMode } from '../../theme/liteMode';
 
 export type BlurLevel = 'high' | 'low' | 'off';
 export type BlurPick = 'auto' | BlurLevel;
@@ -67,7 +68,11 @@ const subscribe = (l: () => void) => {
     subs.delete(l);
   };
 };
-export const useBlurLevel = (): BlurLevel => useSyncExternalStore(subscribe, () => (HAS_LIVE_BLUR ? levelOf(load()) : 'high'));
+export const useBlurLevel = (): BlurLevel => {
+  const lite = useLiteMode();
+  const saved = useSyncExternalStore(subscribe, () => (HAS_LIVE_BLUR ? levelOf(load()) : 'high'));
+  return lite ? 'off' : saved;
+};
 export const useBlurPick = (): BlurPick => useSyncExternalStore(subscribe, () => load().pick);
 export function setBlurPick(pick: BlurPick) {
   // back to auto = measure again from the start

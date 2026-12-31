@@ -5,6 +5,7 @@ import Animated, { Easing, interpolateColor, useAnimatedStyle, useSharedValue, w
 import { LinearGradient } from 'expo-linear-gradient';
 import { AppState, Platform, StyleSheet, View } from 'react-native';
 import { useTheme } from '../theme/ThemeProvider';
+import { useLiteMode } from '../theme/liteMode';
 
 // Nền chung của cả app, nằm sau mọi màn hình (trừ Player):
 //  - 'preset': màu nền của bộ màu
@@ -62,6 +63,7 @@ function VideoBg({ uri }: { uri: string }) {
 const scene = Platform.OS === 'web' ? null : (require('../theme/effects/Ambient') as typeof import('../theme/effects/Ambient'));
 export function PageBackdrop({ live = false }: { live?: boolean }) {
   const { theme } = useTheme();
+  const lite = useLiteMode();
   const { type, uri, dim } = theme.background;
   const media = type !== 'preset' && !!uri;
   if (theme.style === 'cartoon') return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: theme.background.color }]}><ToonBackground still /></View>;
@@ -73,10 +75,10 @@ export function PageBackdrop({ live = false }: { live?: boolean }) {
       {media && type === 'video' && (
         <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.bg, opacity: Math.max(0.85, 1 - dim * 0.2) }]} />
       )}
-      {scene && !media && <scene.ThemeScene />}
+      {scene && !media && !lite && <scene.ThemeScene />}
       {!media && theme.preset === 'cover' && <CoverBackdrop />}
       {/* Đang vuốt: chạy cả hiệu ứng (sao băng, hoa rơi...) theo cùng đồng hồ với nền chung nên khớp nhau */}
-      {scene && live && <scene.AmbientEffect />}
+      {scene && live && !lite && <scene.AmbientEffect />}
     </View>
   );
 }

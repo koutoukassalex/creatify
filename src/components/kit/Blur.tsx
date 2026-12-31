@@ -11,6 +11,7 @@ import React, { useContext } from 'react';
 import { Platform, View } from 'react-native';
 import { BlurView as ExpoBlurView } from 'expo-blur';
 import { skinMode } from '../../theme/skin';
+import { useLiteMode } from '../../theme/liteMode';
 import { useBlurLevel } from '../glass/blurLevel';
 import { BlurTargetCtx, InsideBlurTargetCtx } from '../glass/blurTarget';
 
@@ -23,7 +24,20 @@ export function BlurView({ flat = 'scrim', ...props }: Props) {
   const target = useContext(BlurTargetCtx);
   const inside = useContext(InsideBlurTargetCtx);
   const level = useBlurLevel();
+  const lite = useLiteMode();
   const dark = props.tint === 'dark';
+  if (lite) {
+    if (flat === 'none') return null;
+    const backgroundColor =
+      flat === 'panel'
+        ? dark
+          ? 'rgba(24,26,32,0.94)'
+          : 'rgba(244,244,246,0.95)'
+        : dark
+        ? 'rgba(0,0,0,0.4)'
+        : 'rgba(0,0,0,0.16)';
+    return <View pointerEvents="none" style={[props.style, { backgroundColor }]} />;
+  }
   if (!skinMode.id || (skinMode.id === 'haze' && flat === 'panel')) {
     if (ANDROID && flat === 'panel') {
       if (ANDROID_12 && target && !inside && level !== 'off') return <ExpoBlurView {...props} blurTarget={target} blurMethod="dimezisBlurViewSdk31Plus" blurReductionFactor={level === 'low' ? 4 : 2} />;

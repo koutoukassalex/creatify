@@ -11,6 +11,12 @@ const path = require('path');
 const app = path.join('android', 'app');
 
 // ---- 1. ABI splits ----
+const rawAbis = (process.env.ANDROID_ABIS || 'arm64-v8a,armeabi-v7a')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+const abis = rawAbis.length ? rawAbis : ['arm64-v8a'];
+const abiList = abis.map((a) => `'${a}'`).join(', ');
 const gradleFile = path.join(app, 'build.gradle');
 let g = fs.readFileSync(gradleFile, 'utf8');
 if (!g.includes('// ZYX abi splits')) {
@@ -20,7 +26,7 @@ if (!g.includes('// ZYX abi splits')) {
         abi {
             enable true
             reset()
-            include 'arm64-v8a', 'armeabi-v7a'
+            include ${abiList}
             universalApk false
         }
     }
@@ -29,7 +35,16 @@ if (!g.includes('// ZYX abi splits')) {
   if (!m) throw new Error('build.gradle: android { block not found');
   g = g.replace(m[0], m[0] + splits);
   fs.writeFileSync(gradleFile, g);
-  console.log('ABI splits: arm64-v8a + armeabi-v7a');
+  console.log('ABI splits: ' + abis.join(' + '));
+}
+
+// ---- 1b. Gradle build cache & parallel compilation ----
+const propsFile = path.join('android', 'gradle.properties');
+let props = fs.existsSync(propsFile) ? fs.readFileSync(propsFile, 'utf8') : '';
+if (!props.includes('org.gradle.caching=true')) {
+  props += '\norg.gradle.caching=true\norg.gradle.parallel=true\norg.gradle.configureondemand=true\n';
+  fs.writeFileSync(propsFile, props);
+  console.log('Gradle caching enabled in android/gradle.properties');
 }
 
 // ---- 2. R8 keep rules ----
