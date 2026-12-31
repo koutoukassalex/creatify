@@ -97,7 +97,13 @@ function resolveUrl(id: string): Promise<string> {
 function shouldUseSpotifyWebViewFor(t: Track): boolean {
   if (!isSpotifyTrack(t) || !!localUri(t.id)) return false;
   const session = getSpotifySession();
-  return !!session && hasSpotifyWebViewNative() && session.user?.product === 'premium' && getLastSpotifyWebError() !== 'account_error';
+  return (
+    !!session &&
+    !session.apiError &&
+    hasSpotifyWebViewNative() &&
+    session.user?.product === 'premium' &&
+    getLastSpotifyWebError() !== 'account_error'
+  );
 }
 // Link đã có sẵn chưa (không gọi mạng): dùng để xếp bài trước vào trình phát cho nút Bài trước ở màn hình khoá
 function cachedUrl(id: string): string | null {

@@ -1,6 +1,7 @@
 import { log } from '../data/applog';
 import type { Track } from '../data/mock';
 import { getValidSpotifyToken } from './spotifyAuth';
+import { fetchSpotifyList, resolveLink } from './spotifyImport';
 
 export class SpotifyApiError extends Error {
   status: number;
@@ -22,7 +23,109 @@ export type SpotifyCollectionCard = {
   subtitle: string;
   thumb?: string;
   count?: number;
+  source?: 'spotify' | 'yt';
 };
+
+export function parseSpotifyTrackRef(text: string): string | null {
+  const m = text.match(/(?:open\.spotify\.com\/(?:intl-[a-z-]+\/)?|spotify:)track[/:]([A-Za-z0-9]{10,40})/i);
+  return m ? m[1] : null;
+}
+
+export async function fetchSpotifyTrackPublic(trackId: string): Promise<Track | null> {
+  // Try Spotify's official public embed page first (includes duration_ms + artist + cover), then public oEmbed
+  try {
+    const res = await fetch(`https://open.spotify.com/embed/track/${encodeURIComponent(trackId)}`, {
+      headers: { Accept: 'text/html' },
+    });
+    if (res.ok) {
+      const html = await res.text();
+      const raw = html.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)?.[1];
+      if (raw) {
+        const j = JSON.parse(raw) as any;
+        const entity = j?.props?.pageProps?.state?.data?.entity;
+        const title = typeof entity?.name === 'string' ? entity.name : typeof entity?.title === 'string' ? entity.title : '';
+        if (title) {
+          const artistsList = Array.isArray(entity?.artists)
+            ? entity.artists.map((a: any) => a?.name).filter(Boolean).join(', ')
+            : '';
+          const artist = artistsList || (typeof entity?.subtitle === 'string' ? entity.subtitle : '') || 'Spotify';
+          const imgs = entity?.coverArt?.sources ?? entity?.visualIdentity?.image ?? [];
+          const thumb = Array.isArray(imgs) ? imgs[0]?.url : undefined;
+          const durMs = typeof entity?.duration === 'number' ? entity.duration : 0;
+          return {
+            id: `sp:${trackId}`,
+            title,
+            artist,
+            duration: Math.round(durMs / 1000),
+            thumb,
+            color: '#1DB954',
+            source: 'spotify',
+            spotifyUri: `spotify:track:${trackId}`,
+          };
+        }
+      }
+    }
+  } catch {}
+
+  try {
+    const oembedUrl = `https://open.spotify.com/oembed?url=${encodeURIComponent(`https://open.spotify.com/track/${trackId}`)}`;
+    const res = await fetch(oembedUrl);
+    if (!res.ok) return null;
+    const j = (await res.json()) as { title?: string; thumbnail_url?: string };
+    if (!j?.title) return null;
+    return {
+      id: `sp:${trackId}`,
+      title: j.title,
+      artist: 'Spotify',
+      duration: 0,
+      thumb: j.thumbnail_url,
+      color: '#1DB954',
+      source: 'spotify',
+      spotifyUri: `spotify:track:${trackId}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveSpotifyLinkPublic(
+  rawText: string
+): Promise<{ tracks: Track[]; albums: SpotifyCollectionCard[]; playlists: SpotifyCollectionCard[] } | null> {
+  const trackId = parseSpotifyTrackRef(rawText);
+  if (trackId) {
+    const t = await fetchSpotifyTrackPublic(trackId);
+    if (t) return { tracks: [t], albums: [], playlists: [] };
+  }
+  const ref = await resolveLink(rawText.trim()).catch(() => null);
+  if (!ref) return null;
+  const list = await fetchSpotifyList(rawText.trim()).catch(() => null);
+  if (!list) return null;
+  const tracks: Track[] = list.tracks.map((st, idx) => ({
+    id: st.id ? `sp:${st.id}` : `sp:emb:${list.id}:${idx}`,
+    title: st.title,
+    artist: st.artists.join(', ') || list.name,
+    album: list.kind === 'album' ? list.name : undefined,
+    duration: st.duration || 0,
+    thumb: st.thumb || list.cover,
+    color: '#1DB954',
+    source: 'spotify',
+    spotifyUri: st.uri || (st.id ? `spotify:track:${st.id}` : undefined),
+  }));
+  const card: SpotifyCollectionCard = {
+    id: list.id,
+    kind: list.kind,
+    title: list.name,
+    subtitle: `${tracks.length} tracks · Spotify`,
+    thumb: list.cover,
+    count: tracks.length,
+    source: 'spotify',
+  };
+  return {
+    tracks,
+    albums: list.kind === 'album' ? [card] : [],
+    playlists: list.kind === 'playlist' ? [card] : [],
+  };
+}
 
 type RawImage = { url?: string; width?: number | null };
 type RawArtist = { id?: string; name?: string };

@@ -32,7 +32,7 @@ import { useContentInsets } from '../components/FloatingDock';
 import { genres, type Track } from '../data/mock';
 import { useLibrary, type LibraryEntry } from '../data/library';
 import { musicSupported, toTrack, ytmusic } from '../music/lazy';
-import { searchSpotifyCatalog, SpotifyApiError, type SpotifyCollectionCard } from '../music/spotifyApi';
+import { resolveSpotifyLinkPublic, searchSpotifyCatalog, SpotifyApiError, type SpotifyCollectionCard } from '../music/spotifyApi';
 import { useSpotifySession } from '../music/spotifyAuth';
 import type { Card, GenreGroup, SearchKind, SearchResults, SuggestItem, Suggestions } from '../music/ytmusic';
 import { cacheGet, cacheSet, kvGet, kvSet, useDbVersion } from '../data/db';
@@ -203,6 +203,7 @@ export function SearchScreen() {
   const [spFailed, setSpFailed] = useState(false);
   const [spErrorStatus, setSpErrorStatus] = useState<number | null>(null);
   const [spErrorMsg, setSpErrorMsg] = useState<string | null>(null);
+  const [spFreeFallback, setSpFreeFallback] = useState(false);
   const spotifySession = useSpotifySession();
   const [users, setUsers] = useState<UserRow[] | null>(null);
   const [usersFor, setUsersFor] = useState<string | null>(null);
@@ -321,16 +322,58 @@ export function SearchScreen() {
     setSpFailed(false);
     setSpErrorStatus(null);
     setSpErrorMsg(null);
-    if (!spotifySession) {
-      setSpData(null);
-      setSpFor(q);
-      return;
-    }
+    setSpFreeFallback(false);
     latestSearch.current = `spotify:${q}`;
-    searchSpotifyCatalog(q)
-      .then((res) => {
+
+    const ytFallback = async () => {
+      if (!musicSupported) throw new Error('Music search unavailable');
+      const r = await ytmusic().searchMusic(q, 'all');
+      const topTrack = r.top?.song ? [toTrack(r.top.song)] : [];
+      const seen = new Set(topTrack.map((x) => x.id));
+      const songs = r.songs.map(toTrack).filter((t) => !seen.has(t.id) && (seen.add(t.id), true));
+      const videos = r.videos.map(toTrack).filter((t) => !seen.has(t.id) && (seen.add(t.id), true));
+      const albums: SpotifyCollectionCard[] = r.albums.slice(0, 8).map((a) => ({
+        id: a.id,
+        kind: 'album' as const,
+        title: a.title,
+        subtitle: a.subtitle || 'Album',
+        thumb: a.thumb,
+        source: 'yt',
+      }));
+      return { tracks: [...topTrack, ...songs, ...videos].slice(0, 20), albums, playlists: [] as SpotifyCollectionCard[] };
+    };
+
+    const run = async (): Promise<{ data: { tracks: Track[]; albums: SpotifyCollectionCard[]; playlists: SpotifyCollectionCard[] }; freeMode: boolean }> => {
+      // 1. Pasted Spotify link / URI: resolve directly without needing Premium search quota
+      if (/(?:open\.spotify\.com|spotify\.link|spotify:)/i.test(q)) {
+        const pub = await resolveSpotifyLinkPublic(q);
+        if (pub) return { data: pub, freeMode: true };
+      }
+
+      // 2. Official Spotify Web API when linked and not already known to be Free/403
+      if (spotifySession && spotifySession.apiError?.status !== 403 && spotifySession.user?.product !== 'free') {
+        try {
+          const apiRes = await searchSpotifyCatalog(q);
+          return { data: apiRes, freeMode: false };
+        } catch (e) {
+          if (e instanceof SpotifyApiError && (e.status === 403 || e.status === 401)) {
+            const fb = await ytFallback();
+            return { data: fb, freeMode: true };
+          }
+          throw e;
+        }
+      }
+
+      // 3. Free / 403 / unlinked fallback: return directly playable YouTube Music matches
+      const fb = await ytFallback();
+      return { data: fb, freeMode: true };
+    };
+
+    run()
+      .then(({ data, freeMode }) => {
         if (latestSearch.current !== `spotify:${q}`) return;
-        setSpData(res);
+        setSpData(data);
+        setSpFreeFallback(freeMode);
         setSpFor(q);
       })
       .catch((e) => {
@@ -370,6 +413,7 @@ export function SearchScreen() {
     setSpFailed(false);
     setSpErrorStatus(null);
     setSpErrorMsg(null);
+    setSpFreeFallback(false);
     setUsers(null);
     setUsersFor(null);
   };
@@ -859,12 +903,7 @@ export function SearchScreen() {
 
   const spotifyBody = (
     <View style={{ marginTop: 6 }}>
-      {!spotifySession ? (
-        <View style={{ alignItems: 'center', gap: 14, paddingVertical: 28 }}>
-          <Ionicons name="musical-notes" size={32} color="#1DB954" />
-          <Text style={{ color: textSecondary, fontSize: 14.5, textAlign: 'center', lineHeight: 20 }}>{tr('search.spotifyNeedLink')}</Text>
-        </View>
-      ) : spFailed ? (
+      {spFailed ? (
         <View style={{ alignItems: 'center', gap: 12, paddingVertical: 24, paddingHorizontal: 10 }}>
           <Text style={{ color: text, fontSize: 15, fontWeight: '700', textAlign: 'center' }}>
             {spErrorStatus === 403 ? tr('spotify.api403Title') : spErrorMsg || tr(offline ? 'offline.section' : 'search.failed')}
@@ -914,6 +953,12 @@ export function SearchScreen() {
         <Text style={{ color: textSecondary, marginTop: 10 }}>{tr('search.nothing', { q: query.trim() })}</Text>
       ) : (
         <>
+          {spFreeFallback && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: theme.colors.surface, marginBottom: 8 }}>
+              <Ionicons name="information-circle-outline" size={16} color="#1DB954" />
+              <Text style={{ flex: 1, color: textSecondary, fontSize: 12, lineHeight: 16 }}>{tr('spotify.freeSearchNotice')}</Text>
+            </View>
+          )}
           {spData.tracks.length > 0 && <Text style={[styles.sectionHead, { color: text }]}>{tr('search.filter.song')}</Text>}
           {spData.tracks.map((t, i) => (
             <Stagger key={`sp-t-${t.id}`} i={i}>
@@ -935,7 +980,7 @@ export function SearchScreen() {
           ))}
           {spData.albums.length > 0 && <Text style={[styles.sectionHead, { color: text }]}>{tr('search.filter.album')}</Text>}
           {spData.albums.map((a) => (
-            <Tap kind="row" radius={12} key={`sp-a-${a.id}`} onPress={() => push({ type: 'collection', source: 'spotify', kind: 'album', id: a.id, title: a.title, thumb: a.thumb })} style={[styles.row, matRow()]}>
+            <Tap kind="row" radius={12} key={`sp-a-${a.id}`} onPress={() => push({ type: 'collection', source: a.source ?? 'spotify', kind: 'album', id: a.id, title: a.title, thumb: a.thumb })} style={[styles.row, matRow()]}>
               {a.thumb ? (
                 <Image source={{ uri: a.thumb }} style={[styles.cover, { borderRadius: 8, backgroundColor: theme.colors.surface }]} />
               ) : (

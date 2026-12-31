@@ -107,8 +107,16 @@ export async function startSpotifyPlayback(t: Track, positionMs = 0): Promise<Sp
     throw new Error('Android Widevine WebView player requires a native Android dev/release build.');
   }
 
-  if (session.user?.product && session.user.product !== 'premium') {
-    if (fallbackAllowed) return { mode: 'fallback', reason: `spotify account tier is ${session.user.product}` };
+  if (session.apiError?.status === 403 || (session.user?.product && session.user.product !== 'premium')) {
+    if (fallbackAllowed) {
+      return {
+        mode: 'fallback',
+        reason:
+          session.apiError?.status === 403
+            ? 'spotify free / 403 web api -> youtube music'
+            : `spotify account tier is ${session.user?.product}`,
+      };
+    }
     throw new Error('Spotify Web Playback SDK requires Spotify Premium.');
   }
 

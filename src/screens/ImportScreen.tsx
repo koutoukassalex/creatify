@@ -79,8 +79,9 @@ export function ImportScreen() {
     if (yt) return importYouTube(yt);
     const sc = isSoundCloudLink(link);
     const src = sc ? 'soundcloud' : 'spotify';
-    // If Spotify is linked and "Keep as Spotify-sourced tracks" is on, read via official Spotify Web API first (handles private & full lists)
-    if (!sc && keepSpotify && getSpotifySession()) {
+    const spSess = getSpotifySession();
+    // If Spotify is linked with active Web API access and "Keep as Spotify-sourced tracks" is on, read via official Spotify Web API first (handles private & full lists)
+    if (!sc && keepSpotify && spSess && spSess.apiError?.status !== 403 && spSess.user?.product !== 'free') {
       const ref = await resolveLink(link.trim()).catch(() => null);
       if (ref) {
         try {

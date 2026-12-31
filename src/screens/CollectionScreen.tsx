@@ -32,6 +32,7 @@ import { useAnimatedBack, useEntered } from '../nav/SwipeBack';
 import type { Track } from '../data/mock';
 import type { Collection } from '../music/ytmusic';
 import { fetchSpotifyAlbumCollection, fetchSpotifyPlaylistCollection, fetchMySpotifyLikedTracks } from '../music/spotifyApi';
+import { fetchSpotifyList } from '../music/spotifyImport';
 import { musicSupported, toTrack, ytmusic } from '../music/lazy';
 import {
   deletePlaylist, getLikedTracks, getDownloadedTracks, getPlaylist, getPlaylistTracks, isSaved, kvGet, kvSet, PlayContext, removeFromPlaylist, reorderLiked, reorderPlaylist,
@@ -209,11 +210,34 @@ export function CollectionScreen({ page }: { page: CollectionPage }) {
     };
   }, [page, retry, t]);
 
-  // Spotify playlist / album / Liked Songs
+  // Spotify playlist / album / Liked Songs (with public embed fallback on 403/401 for playlists & albums)
   useEffect(() => {
     if (page.source !== 'spotify' && page.source !== 'spotify-liked') return;
     let dead = false;
     setStatus('loading');
+    const loadPublicList = async () => {
+      const kind = page.kind === 'album' ? 'album' : 'playlist';
+      const list = await fetchSpotifyList(`https://open.spotify.com/${kind}/${page.id}`);
+      if (!list) throw new Error('Spotify collection unavailable');
+      const tracks: Track[] = list.tracks.map((st, idx) => ({
+        id: st.id ? `sp:${st.id}` : `sp:${list.id}:${idx}`,
+        title: st.title,
+        artist: st.artists.join(', ') || 'Spotify',
+        album: kind === 'album' ? list.name : undefined,
+        duration: st.duration || 0,
+        thumb: st.thumb || list.cover,
+        color: '#1DB954',
+        source: 'spotify',
+        spotifyUri: st.uri || (st.id ? `spotify:track:${st.id}` : undefined),
+      }));
+      return {
+        title: list.name || page.title,
+        subtitle: `${tracks.length} songs · Spotify`,
+        thumb: list.cover ?? page.thumb,
+        description: undefined as string | undefined,
+        tracks,
+      };
+    };
     const job =
       page.source === 'spotify-liked'
         ? fetchMySpotifyLikedTracks().then((tracks) => ({
@@ -223,9 +247,10 @@ export function CollectionScreen({ page }: { page: CollectionPage }) {
             description: undefined as string | undefined,
             tracks,
           }))
-        : page.kind === 'album'
-        ? fetchSpotifyAlbumCollection(page.id).then((a) => ({ ...a, description: undefined as string | undefined }))
-        : fetchSpotifyPlaylistCollection(page.id);
+        : (page.kind === 'album'
+            ? fetchSpotifyAlbumCollection(page.id).then((a) => ({ ...a, description: undefined as string | undefined }))
+            : fetchSpotifyPlaylistCollection(page.id)
+          ).catch(() => loadPublicList());
     job
       .then((res) => {
         if (dead) return;
